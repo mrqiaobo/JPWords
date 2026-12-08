@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectWords, applyResult, startSession, answerCurrent, currentWord, closeStaleSession, dayKey } from '../js/exam.js';
+import { selectWords, applyResult, startSession, answerCurrent, currentWord, closeStaleSession, dayKey, normalizeAnswer, hasKanji, answerTargets, checkAnswer, checkAnswerDetail } from '../js/exam.js';
 import { emptyState, addWord, deleteWord } from '../js/store.js';
 
 const DAY1 = new Date(2026, 11, 8, 10).getTime();
@@ -117,4 +117,46 @@ test('words deleted mid-session are skipped', () => {
   assert.equal(currentWord(s, DAY1), null);
   assert.ok(s.session.finishedAt);
   assert.equal(s.history.length, 0);
+});
+
+test('normalizeAnswer: NFKC, katakana to hiragana, whitespace removed', () => {
+  assert.equal(normalizeAnswer(' タベル '), 'たべる');
+  assert.equal(normalizeAnswer('ﾀﾍﾞﾙ'), 'たべる');          // 半角片假名
+  assert.equal(normalizeAnswer('食 べ　る'), '食べる');       // 半角+全角空格
+  assert.equal(normalizeAnswer('ベンキョー'), 'べんきょー');  // 长音保留
+});
+
+test('checkAnswerDetail: kana and kanji both required', () => {
+  const w = { kanji: '食べる', kana: 'たべる' };
+  assert.deepEqual(checkAnswerDetail(w, { kana: 'たべる', kanji: '食べる' }), { ok: true, kanaOk: true, kanjiOk: true });
+  // 假名对、汉字错
+  assert.deepEqual(checkAnswerDetail(w, { kana: 'たべる', kanji: '飲む' }), { ok: false, kanaOk: true, kanjiOk: false });
+  // 汉字对、假名错
+  assert.deepEqual(checkAnswerDetail(w, { kana: 'のむ', kanji: '食べる' }), { ok: false, kanaOk: false, kanjiOk: true });
+  // 汉字没填
+  assert.deepEqual(checkAnswerDetail(w, { kana: 'たべる', kanji: '' }), { ok: false, kanaOk: true, kanjiOk: false });
+  // 片假名 / 空格
+  assert.equal(checkAnswer(w, { kana: 'タベル', kanji: ' 食べる ' }), true);
+});
+
+test('checkAnswer: word without kanji skips kanji comparison', () => {
+  const w = { kanji: 'ねこ', kana: '' };          // 纯假名单词
+  assert.deepEqual(checkAnswerDetail(w, { kana: 'ねこ', kanji: '' }), { ok: true, kanaOk: true, kanjiOk: null });
+  assert.equal(checkAnswer(w, { kana: 'ネコ', kanji: '猫' }), true);
+  assert.equal(checkAnswer(w, { kana: 'いぬ', kanji: '猫' }), false);
+});
+
+test('checkAnswer: word without reading only compares kanji', () => {
+  const w = { kanji: '猫', kana: '' };             // 只录了汉字，没有读音
+  assert.deepEqual(checkAnswerDetail(w, { kana: '', kanji: '猫' }), { ok: true, kanaOk: null, kanjiOk: true });
+  assert.equal(checkAnswer(w, { kana: '', kanji: '犬' }), false);
+});
+
+test('hasKanji / answerTargets', () => {
+  assert.equal(hasKanji('食べる'), true);
+  assert.equal(hasKanji('たべる'), false);
+  assert.equal(hasKanji('タベル'), false);
+  assert.equal(hasKanji('時々'), true);
+  assert.deepEqual(answerTargets({ kanji: '食べる', kana: 'たべる' }), { kana: 'たべる', kanji: '食べる' });
+  assert.deepEqual(answerTargets({ kanji: 'ねこ', kana: '' }), { kana: 'ねこ', kanji: null });
 });

@@ -131,6 +131,39 @@ textarea { resize: vertical; margin: 8px 0 10px; }
 .flash .tap-hint { margin-top: 22px; font-size: 13px; color: var(--muted); }
 
 .answer-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* 输入作答（中→日）：假名 + 汉字 */
+#answer-form { display: grid; gap: 10px; }
+.ans-row { display: grid; grid-template-columns: 46px 1fr; align-items: center; gap: 10px; text-align: left; }
+.ans-row span { font-size: 14px; color: var(--muted); }
+#answer-form input {
+  width: 100%; padding: 13px 14px; font-size: 19px; text-align: center;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--card); color: var(--text);
+}
+#answer-form input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.flash .verdict { margin-top: 18px; font-size: 15px; font-weight: 600; }
+.flash .verdict small { display: block; margin-top: 4px; font-size: 13px; font-weight: 400; opacity: .85; }
+.flash .verdict.ok { color: var(--good); }
+.flash .verdict.bad { color: var(--bad); }
+
+/* 答错后的逐项对照：你的作答 → 正确答案 */
+.compare {
+  margin-top: 14px; padding: 12px; display: grid; gap: 8px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.cmp-title { font-size: 12px; color: var(--muted); letter-spacing: .08em; }
+.cmp-row { display: flex; align-items: baseline; gap: 8px; font-size: 19px; }
+.cmp-lbl { flex: 0 0 34px; font-size: 13px; color: var(--muted); }
+.cmp-yours { text-decoration: line-through; text-decoration-thickness: 1px; }
+.cmp-row.ok .cmp-yours { text-decoration: none; color: var(--good); }
+.cmp-row.bad .cmp-yours { color: var(--bad); }
+.cmp-empty { font-size: 15px; color: var(--muted); }
+.cmp-arrow { font-size: 15px; color: var(--muted); }
+.cmp-right { color: var(--good); font-weight: 600; }
+.cmp-mark { margin-left: auto; font-weight: 600; }
+.cmp-row.ok .cmp-mark { color: var(--good); }
+.cmp-row.bad .cmp-mark { color: var(--bad); }
 .key-hint { text-align: center; font-size: 12px; color: var(--muted); margin-top: 10px; }
 @media (hover: none) { .key-hint { display: none; } }
 

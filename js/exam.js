@@ -35,9 +35,43 @@ export function selectWords(words, { dailyCount, order }, { exclude = new Set(),
   return [...arrange(pickedMarked), ...arrange(pickedRest)].map(w => w.id);
 }
 
+// 输入作答的答案规范化：全/半角统一（NFKC）、片假名转平假名、去掉所有空白
+export function normalizeAnswer(s) {
+  return String(s ?? '')
+    .normalize('NFKC')
+    .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .replace(/\s+/g, '');
+}
+
+// 是否含汉字（含々）：纯假名、纯片假名的单词不算
+export function hasKanji(s) {
+  return /[\u3400-\u4dbf\u4e00-\u9fff\u3005]/u.test(String(s ?? ''));
+}
+
+// 这道题要核对哪几项：返回 null 表示该项不比较
+// - 读音没录入时，纯假名单词用自己的写法当读音
+// - 写法里没有汉字时，不比较汉字
+export function answerTargets(w) {
+  const kanji = hasKanji(w.kanji) ? w.kanji : null;
+  const kana = w.kana ? w.kana : (kanji ? null : w.kanji);
+  return { kana, kanji };
+}
+
+// 核对中→日的输入答案（假名 + 汉字），返回逐项结果
+export function checkAnswerDetail(w, { kana = '', kanji = '' } = {}) {
+  const t = answerTargets(w);
+  const kanaOk = t.kana == null ? null : !!normalizeAnswer(kana) && normalizeAnswer(kana) === normalizeAnswer(t.kana);
+  const kanjiOk = t.kanji == null ? null : !!normalizeAnswer(kanji) && normalizeAnswer(kanji) === normalizeAnswer(t.kanji);
+  return { ok: (kanaOk ?? true) && (kanjiOk ?? true), kanaOk, kanjiOk };
+}
+
+// 两项都对才算对
+export function checkAnswer(w, input) {
+  return checkAnswerDetail(w, input).ok;
+}
+
 // 没记住 → 标记（已标记的保留原标记时间，保持优先级）；记住了 → 取消标记
-export function applyResult(word, remembered, now = Date.now()) {
-  const w = { ...word, testCount: word.testCount + 1, lastTestedAt: now, updatedAt: now };
+export function applyResult(word, remembered, now = Date.now()) {  const w = { ...word, testCount: word.testCount + 1, lastTestedAt: now, updatedAt: now };
   if (remembered) {
     w.marked = false;
     w.markedAt = null;

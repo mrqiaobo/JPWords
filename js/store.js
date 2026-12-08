@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS = {
   order: 'shuffle',    // 'shuffle' 打乱 | 'entry' 按录入顺序
   direction: 'jp2cn',  // 'jp2cn' 日→中 | 'cn2jp' 中→日
   showKana: true,      // 题目上是否显示假名读音
+  answerMode: 'flip',  // 'flip' 翻卡自评 | 'type' 输入作答（仅中→日）
 };
 
 export function emptyState() {

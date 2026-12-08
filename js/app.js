@@ -1,9 +1,12 @@
 import { load, save, emptyState, addWord, updateWord, deleteWord, findDuplicate } from './store.js';
-import { dayKey, startSession, answerCurrent, currentWord, closeStaleSession, sessionStats } from './exam.js';
+import { dayKey, startSession, answerCurrent, currentWord, closeStaleSession, sessionStats, checkAnswerDetail, answerTargets } from './exam.js';
 import { parseBulk, serialize, parseBackup, mergeState } from './io.js';
 
 let state = load();
 let revealed = false; // 当前卡片是否已显示答案
+let verdict = null;   // 输入作答模式的判定结果：true 答对 / false 答错
+let typedAnswer = { kana: '', kanji: '' }; // 用户本次提交的输入，用于答错后的对照
+let verdictDetail = null;                  // { kanaOk, kanjiOk }，同上
 const wordsUI = { query: '', filter: 'all', bulkOpen: false };
 
 const view = document.getElementById('view');
@@ -45,6 +48,9 @@ function render() {
 
 window.addEventListener('hashchange', () => {
   revealed = false;
+  verdict = null;
+  verdictDetail = null;
+  typedAnswer = { kana: '', kanji: '' };
   render();
   window.scrollTo(0, 0);
 });
@@ -57,6 +63,10 @@ document.querySelector('.tabbar').addEventListener('click', e => {
 
 const ORDER_LABEL = { shuffle: '打乱', entry: '录入顺序' };
 const DIR_LABEL = { jp2cn: '日→中', cn2jp: '中→日' };
+const MODE_LABEL = { flip: '翻卡自评', type: '输入作答' };
+
+// 输入作答只用于中→日：日→中时中文意思有多种说法，无法自动核对
+const isTypeMode = () => state.settings.direction === 'cn2jp' && state.settings.answerMode === 'type';
 
 function renderExam() {
   if (closeStaleSession(state)) persist();
@@ -79,10 +89,11 @@ function renderExam() {
 }
 
 function renderStart() {
-  const { dailyCount, order, direction } = state.settings;
+  const { dailyCount, order, direction, answerMode } = state.settings;
   const marked = state.words.filter(w => w.marked).length;
   const n = Math.min(dailyCount, state.words.length);
   const fromMarked = Math.min(marked, n);
+  const dirText = DIR_LABEL[direction] + (direction === 'cn2jp' && answerMode === 'type' ? `（${MODE_LABEL.type}）` : '');
   view.innerHTML = `
     <section class="card center">
       <h2>今日考试</h2>
@@ -93,15 +104,33 @@ function renderStart() {
       </div>
       <p class="muted">
         ${fromMarked ? `其中 ${fromMarked} 个是之前没记住的单词，会优先出现。<br>` : ''}
-        顺序：${ORDER_LABEL[order]} · 方向：${DIR_LABEL[direction]}
+        顺序：${ORDER_LABEL[order]} · 方向：${dirText}
       </p>
       <button class="btn primary big" data-act="start">开始考试</button>
     </section>`;
 }
 
+// 答错后的对照：逐项显示「你的作答 → 正确答案」，一眼看出哪一项写错了
+function compareHtml(w) {
+  const t = answerTargets(w);
+  const row = (label, yours, right, ok) => `
+    <div class="cmp-row ${ok ? 'ok' : 'bad'}">
+      <span class="cmp-lbl">${label}</span>
+      ${yours ? `<span class="cmp-yours" lang="ja">${esc(yours)}</span>` : '<span class="cmp-empty">（空）</span>'}
+      ${ok
+        ? '<span class="cmp-mark">✓</span>'
+        : `<span class="cmp-arrow">→</span><span class="cmp-right" lang="ja">${esc(right)}</span><span class="cmp-mark">✗</span>`}
+    </div>`;
+  const rows = [];
+  if (t.kana != null) rows.push(row('假名', typedAnswer.kana, t.kana, verdictDetail?.kanaOk));
+  if (t.kanji != null) rows.push(row('汉字', typedAnswer.kanji, t.kanji, verdictDetail?.kanjiOk));
+  return `<div class="compare"><div class="cmp-title">对照</div>${rows.join('')}</div>`;
+}
+
 function renderCard(w) {
   const s = state.session;
-  const { direction, showKana } = state.settings;
+  const { direction, showKana, answerMode } = state.settings;
+  const typeMode = direction === 'cn2jp' && answerMode === 'type';
   const kana = kanaOf(w);
   const pos = s.index + 1;
   const total = s.wordIds.length;
@@ -119,11 +148,27 @@ function renderCard(w) {
       ${s.markedIds?.includes(w.id) ? '<span class="badge">复习</span>' : ''}
     </div>
     <div class="progress"><i style="width:${((pos - 1) / total) * 100}%"></i></div>
-    <section class="card flash" ${revealed ? '' : 'data-act="reveal"'}>
+    <section class="card flash" ${revealed || typeMode ? '' : 'data-act="reveal"'}>
       ${front}
-      ${revealed ? `<div class="answer">${back}</div>` : '<div class="tap-hint">想一想，然后点击显示答案</div>'}
+      ${!revealed
+        ? (typeMode ? '' : '<div class="tap-hint">想一想，然后点击显示答案</div>')
+        : typeMode
+          ? (verdict
+              ? `<div class="verdict ok">✓ 回答正确</div><div class="answer">${back}</div>`
+              : `<div class="verdict bad">✗ 答错了</div>${compareHtml(w)}`)
+          : `<div class="answer">${back}</div>`}
     </section>
-    ${revealed
+    ${typeMode
+      ? revealed
+        ? `<button class="btn primary big" data-act="next">下一题</button>
+           <p class="key-hint">键盘：回车 / → 下一题</p>`
+        : `<form id="answer-form" autocomplete="off">
+             <label class="ans-row"><span>假名</span><input id="answer-kana" lang="ja" placeholder="たべる" enterkeyhint="next" autocapitalize="off" autocorrect="off"></label>
+             <label class="ans-row"><span>汉字</span><input id="answer-kanji" lang="ja" placeholder="食べる" enterkeyhint="go" autocapitalize="off" autocorrect="off"></label>
+             <button class="btn primary big" type="submit">核对</button>
+           </form>
+           <p class="key-hint">假名和汉字都填好后回车核对</p>`
+      : revealed
       ? `<div class="answer-btns">
            <button class="btn bad big" data-act="no">✗ 没记住</button>
            <button class="btn good big" data-act="yes">✓ 记住了</button>
@@ -131,6 +176,34 @@ function renderCard(w) {
          <p class="key-hint">键盘：← 没记住 · → 记住了</p>`
       : `<button class="btn primary big" data-act="reveal">显示答案</button>
          <p class="key-hint">键盘：空格 显示答案</p>`}`;
+
+  if (typeMode && !revealed) {
+    const form = document.getElementById('answer-form');
+    const kanaInput = document.getElementById('answer-kana');
+    const kanjiInput = document.getElementById('answer-kanji');
+    kanaInput.focus();
+    // 假名填好后回车跳到汉字输入框，汉字填好后再回车才核对
+    kanaInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        kanjiInput.focus();
+      }
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const kana = kanaInput.value.trim();
+      const kanji = kanjiInput.value.trim();
+      const hasKanjiTarget = /[\u3400-\u4dbf\u4e00-\u9fff\u3005]/u.test(w.kanji || '');
+      if (!kana) return kanaInput.focus();
+      if (hasKanjiTarget && !kanji) { toast('汉字也要填写'); return kanjiInput.focus(); }
+      const detail = checkAnswerDetail(w, { kana, kanji });
+      verdict = detail.ok;
+      verdictDetail = detail;
+      typedAnswer = { kana, kanji };
+      revealed = true;
+      render();
+    });
+  }
 }
 
 function renderResult() {
@@ -155,12 +228,23 @@ function answer(remembered) {
   answerCurrent(state, remembered);
   persist();
   revealed = false;
+  verdict = null;
+  verdictDetail = null;
+  typedAnswer = { kana: '', kanji: '' };
   render();
 }
 
 document.addEventListener('keydown', e => {
   if (currentTab() !== 'exam' || !state.session || state.session.finishedAt) return;
   if (e.target.closest?.('input, textarea, select') || document.querySelector('dialog[open]')) return;
+  if (isTypeMode()) {
+    // 输入作答：答案已由系统判定，所有前进键都是「下一题」
+    if (revealed && (e.key === 'Enter' || e.key === 'ArrowRight' || e.key === ' ')) {
+      e.preventDefault();
+      answer(verdict === true);
+    }
+    return;
+  }
   if (!revealed && (e.key === ' ' || e.key === 'Enter')) {
     e.preventDefault();
     actions.reveal();
@@ -370,8 +454,10 @@ function renderSettings() {
       <label class="row">每次考试题数 <input type="number" id="set-count" min="1" max="999" inputmode="numeric" value="${st.dailyCount}"></label>
       <div class="row">出题顺序 ${seg('order', ORDER_LABEL)}</div>
       <div class="row">出题方向 ${seg('direction', DIR_LABEL)}</div>
+      <div class="row">作答方式 ${seg('answerMode', MODE_LABEL)}</div>
       <label class="row">题目上显示假名读音 <input type="checkbox" id="set-kana" ${st.showKana ? 'checked' : ''}></label>
-      <p class="muted">没记住的单词始终优先出题。设置从下一次考试开始生效。</p>
+      <p class="muted">没记住的单词始终优先出题。设置从下一次考试开始生效。<br>
+        输入作答：中→日时分两个框填写「假名」和「汉字」，都填好才能核对；两项都正确才算答对（全/半角、平/片假名不区分）。单词本身没有汉字时，只核对假名。日→中仍为翻卡自评。</p>
     </section>
     <section class="card">
       <h2>备份与同步</h2>
@@ -452,12 +538,18 @@ const actions = {
     startSession(state);
     persist();
     revealed = false;
+    verdict = null;
+    verdictDetail = null;
+    typedAnswer = { kana: '', kanji: '' };
     render();
   },
   more() {
     startSession(state, Date.now(), { extra: true });
     persist();
     revealed = false;
+    verdict = null;
+    verdictDetail = null;
+    typedAnswer = { kana: '', kanji: '' };
     render();
   },
   reveal() {
@@ -466,6 +558,7 @@ const actions = {
   },
   yes: () => answer(true),
   no: () => answer(false),
+  next: () => answer(verdict === true),
   'bulk-add': bulkAdd,
   edit: el => openEdit(el.dataset.id),
   set(el) {
