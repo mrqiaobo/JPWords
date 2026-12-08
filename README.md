@@ -30,10 +30,9 @@
 
 ## 安装到 iPhone
 
-1. 先把程序部署到一个 HTTPS 网址上（见下文「部署」）。
-2. 在 iPhone 上用 **Safari** 打开这个网址。
-3. 点底部的「分享」按钮 →「添加到主屏幕」→「添加」。
-4. 以后都从主屏幕上的「背单词」图标打开。
+1. 在 iPhone 上用 **Safari** 打开 **https://mrqiaobo.github.io/JPWords/**
+2. 点底部的「分享」按钮 →「添加到主屏幕」→「添加」。
+3. 以后都从主屏幕上的「背单词」图标打开。
 
 > ⚠️ 请务必从主屏幕图标打开使用。直接在 Safari 网页里使用的话，7 天没打开，iOS 可能会清除网站数据；从主屏幕打开的 App 不会这样。同时也建议定期导出备份。
 
@@ -49,22 +48,21 @@
 - **合并导入**：写法和读音都相同的单词视为同一个，保留最近修改或考过的那一份，其余的追加进来，考试记录也会合并。
 - **覆盖导入**：用备份文件完全替换当前数据，适合换手机或恢复备份。
 
-## 部署（GitHub Pages，免费）
+## 部署（已上线）
 
-这是纯静态网站，不需要编译。
+**在线地址：https://mrqiaobo.github.io/JPWords/**
 
-1. 在 GitHub 上新建一个仓库，例如 `jpwords`。
-2. 把这个文件夹里的文件推送上去：
-   ```bash
-   git init && git add . && git commit -m "JPWords"
-   git branch -M main
-   git remote add origin https://github.com/<你的用户名>/jpwords.git
-   git push -u origin main
-   ```
-3. 在仓库的 Settings → Pages 中，Source 选「Deploy from a branch」，Branch 选 `main`，目录选 `/ (root)`，然后保存。
-4. 一两分钟后就可以通过 `https://<你的用户名>.github.io/jpwords/` 访问。
+这是纯静态站点，仓库里的文件就是最终产物，`main` 分支推送后 GitHub Pages 会自动重新发布。
 
-**更新程序**：修改文件后，把 `sw.js` 里的 `CACHE = 'jpwords-v1'` 版本号加一，再推送。
+自己想再部署一份的话：
+
+1. 在 GitHub 上新建一个公开仓库，把这个文件夹推上去。
+2. 在仓库的 Settings → Pages 中，Source 选「Deploy from a branch」，Branch 选 `main`，目录选 `/ (root)`，然后保存。
+3. 一两分钟后就可以通过 `https://<你的用户名>.github.io/<仓库名>/` 访问。
+
+> 注意：GitHub 免费账号不支持给**私有**仓库启用 Pages，仓库必须是公开的。
+
+**更新程序**：修改文件后，把 `sw.js` 里的 `CACHE = 'jpwords-v3'` 版本号加一，再推送。
 
 ## 本地开发
 
