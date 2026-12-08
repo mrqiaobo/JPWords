@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a6d9c"/><stop offset="1" stop-color="#244a70"/></linearGradient></defs>
+  <rect width="1024" height="1024" fill="url(#g)"/>
+  <rect x="232" y="196" width="560" height="640" rx="56" fill="#ffffff" opacity="0.18" transform="rotate(-7 512 516)"/>
+  <rect x="232" y="196" width="560" height="640" rx="56" fill="#fbfaf6"/>
+  <text x="512" y="600" text-anchor="middle" font-family="Hiragino Sans" font-weight="700" font-size="360" fill="#244a70">語</text>
+  <circle cx="512" cy="730" r="26" fill="#c8463d"/>
+</svg>
