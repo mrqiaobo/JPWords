@@ -6,7 +6,7 @@
 - 每次考试抽多少个单词可以自己设置；出题顺序可选「打乱」或「按录入顺序」
 - 答「没记住」的单词会被标记，下次考试优先出现，排在最前面；之后答对了就自动取消标记
 - 出题方向可选「日→中」或「中→日」
-- 数据只保存在本机，不上传到任何服务器；Mac 和 iPhone 之间用导出、导入备份文件来同步
+- 数据默认只保存在本机；可以自建一个同步服务器，让 Mac 和 iPhone 共用一份数据（也可以继续用导出、导入备份）
 - 加到 iPhone 主屏幕后可以离线使用
 
 ## 使用方法
@@ -40,7 +40,26 @@
 
 ## 在 Mac 和 iPhone 之间同步
 
-两台设备的数据是各自独立的。在「设置 → 备份与同步」中：
+有两种方式，可以只用一种，也可以同时用。
+
+### 1. 同步服务器（推荐）
+
+单词和考试记录存在自己的服务器上，两台设备配对后共用一份。服务器不保存当天未完成的考试。
+
+1. 在服务器上生成第一台设备的配对码：
+   ```bash
+   node server/index.mjs --pair-code
+   ```
+2. 打开网页「设置 → 同步」，填写服务器地址、设备名和配对码，点「配对并同步」。
+3. 另一台设备：在已连接的设备的「设置 → 同步」里点「生成配对码」，再用它配对。
+
+- 修改会自动上传；断网时继续用本机数据，联网后补传。
+- 冲突按「更新时间较新的一份」合并；删除会同步删除，不会复活。
+- 部署方法见下面的「同步服务器」和 [`server/README.md`](server/README.md)。
+
+### 2. 导出 / 导入备份
+
+在「设置 → 备份与导入」中：
 
 1. 在刚刚使用过的设备上点「**导出备份**」。iPhone 会弹出分享面板，可以 AirDrop 给 Mac 或存到「文件」；Mac 会下载 `jpwords-backup-日期.json` 文件。
 2. 在另一台设备上点「**合并导入**」，选择这个文件。
@@ -62,7 +81,28 @@
 
 > 注意：GitHub 免费账号不支持给**私有**仓库启用 Pages，仓库必须是公开的。
 
-**更新程序**：修改文件后，把 `sw.js` 里的 `CACHE = 'jpwords-v3'` 版本号加一，再推送。
+**更新程序**：修改文件后，把 `sw.js` 里的 `CACHE = 'jpwords-v4'` 版本号加一，再推送。
+
+### 同步服务器
+
+同步服务器是一个零依赖的 Node 服务（Node 22.13+，推荐 24 LTS），数据存在一个 SQLite 文件里。放在一台常开的 VPS 或家里的 Mac 上，用 Caddy 提供 HTTPS。
+
+1. 在服务器上先跑一次 `node server/index.mjs --pair-code`，生成第一台设备的配对码。
+2. 长期运行：
+   ```bash
+   ALLOWED_ORIGINS=https://mrqiaobo.github.io node server/index.mjs --port 8787
+   ```
+3. Caddy 反向代理（自动 HTTPS）：
+   ```
+   jpwords.example.com {
+     reverse_proxy 127.0.0.1:8787
+   }
+   ```
+4. 网页里的服务器地址填 `https://jpwords.example.com`。
+
+- 数据文件默认 `server/data/jpwords.db`；备份时连同 `-wal` 文件一起复制，或停服务后复制。
+- 换网页来源时，用 `ALLOWED_ORIGINS` 指定允许的地址（逗号分隔）。
+- 接口、配对和安全说明见 [`server/README.md`](server/README.md)。
 
 ## 本地开发
 
@@ -75,8 +115,10 @@ python3 -m http.server 8123
 运行测试（需要 Node.js）：
 
 ```bash
-node --test tests/
+npm test
 ```
+
+同步服务器没有第三方依赖，测试会一起跑（服务端用临时 SQLite 文件）。
 
 ## 文件结构
 
@@ -86,6 +128,8 @@ node --test tests/
 | `js/app.js` | 四个页面的界面与交互 |
 | `js/store.js` | 数据存储（浏览器 localStorage） |
 | `js/exam.js` | 抽词、判定、每日考试 |
-| `js/io.js` | 批量粘贴解析、备份导出与导入 |
+| `js/io.js` | 批量粘贴解析、备份导出与导入（合并规则也在这里） |
+| `js/sync.js` | 与同步服务器交换状态、冲突合并与重试 |
+| `server/` | 零依赖 Node 同步服务：SQLite、配对码、状态接口（见 `server/README.md`） |
 | `sw.js` / `manifest.webmanifest` / `icons/` | 离线使用与主屏幕图标 |
-| `tests/` | 单元测试 |
+| `tests/` | 单元测试（网页逻辑与服务端） |

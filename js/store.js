@@ -14,8 +14,10 @@ export function emptyState() {
     version: 1,
     words: [],
     settings: { ...DEFAULT_SETTINGS },
+    settingsUpdatedAt: 0, // 设置最后修改时间（同步时取较新的一份）
     session: null,   // 当前（或今天已完成的）考试
     history: [],     // 已完成的考试记录
+    tombstones: {},  // 已删除单词：id → 删除时间（同步用，避免旧设备把单词带回来）
     nextOrder: 1,    // 下一个单词的录入序号
   };
 }
@@ -69,8 +71,15 @@ export function updateWord(state, id, patch, now = Date.now()) {
   return w;
 }
 
-export function deleteWord(state, id) {
+export function deleteWord(state, id, now = Date.now()) {
+  const word = state.words.find(w => w.id === id);
+  if (!word) return;
   state.words = state.words.filter(w => w.id !== id);
+  state.tombstones = { ...(state.tombstones || {}), [id]: now };
+}
+
+export function touchSettings(state, now = Date.now()) {
+  state.settingsUpdatedAt = now;
 }
 
 export function findDuplicate(state, kanji, kana = '') {

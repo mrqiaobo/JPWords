@@ -1,6 +1,6 @@
 // 离线缓存：优先用网络（拿到最新版本），断网时用缓存
 // 修改程序文件后把版本号加一，旧缓存会被清理
-const CACHE = 'jpwords-v3';
+const CACHE = 'jpwords-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/store.js',
   './js/exam.js',
   './js/io.js',
+  './js/sync.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

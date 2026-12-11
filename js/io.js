@@ -39,9 +39,21 @@ export function serialize(state, now = Date.now()) {
     version: 1,
     exportedAt: new Date(now).toISOString(),
     settings: state.settings,
+    settingsUpdatedAt: state.settingsUpdatedAt || 0,
     words: state.words,
     history: state.history,
+    tombstones: state.tombstones || {},
   }, null, 2);
+}
+
+function normalizeTombstones(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [id, value] of Object.entries(raw)) {
+    const at = Number(value);
+    if (id && Number.isFinite(at) && at > 0) out[id] = at;
+  }
+  return out;
 }
 
 function normalizeWord(w) {
@@ -73,6 +85,8 @@ export function parseBackup(text) {
     words: data.words.filter(w => w && w.kanji && w.meaning).map(normalizeWord),
     history: Array.isArray(data.history) ? data.history.filter(h => h && h.id) : [],
     settings: data.settings && typeof data.settings === 'object' ? data.settings : {},
+    settingsUpdatedAt: Number(data.settingsUpdatedAt) || 0,
+    tombstones: normalizeTombstones(data.tombstones),
   };
 }
 
@@ -83,23 +97,34 @@ export function mergeState(current, incoming, mode = 'merge') {
   const sorted = incoming.words.slice().sort((a, b) => a.order - b.order);
 
   if (mode === 'replace') {
-    const words = sorted.map((w, i) => ({ ...w, order: i + 1 }));
+    const tombstones = normalizeTombstones(incoming.tombstones);
+    const restored = sorted.filter(w => !(tombstones[w.id] && (w.updatedAt || 0) <= tombstones[w.id]));
+    const words = restored.map((w, i) => ({ ...w, order: i + 1 }));
     const state = {
       ...emptyState(),
       settings: { ...DEFAULT_SETTINGS, ...current.settings, ...incoming.settings },
+      settingsUpdatedAt: Math.max(current.settingsUpdatedAt || 0, incoming.settingsUpdatedAt || 0),
       words,
       history: incoming.history.slice(),
+      tombstones,
       nextOrder: words.length + 1,
     };
     return { state, added: words.length, updated: 0 };
   }
 
   const next = structuredClone(current);
+  next.tombstones = normalizeTombstones(next.tombstones);
+  for (const [id, at] of Object.entries(normalizeTombstones(incoming.tombstones))) {
+    next.tombstones[id] = Math.max(next.tombstones[id] || 0, at);
+  }
+
   const byKey = new Map(next.words.map((w, i) => [wordKey(w), i]));
   const ids = new Set(next.words.map(w => w.id));
   let added = 0;
   let updated = 0;
   for (const w of sorted) {
+    const tombstone = next.tombstones[w.id];
+    if (tombstone && (w.updatedAt || 0) <= tombstone) continue;
     const i = byKey.get(wordKey(w));
     if (i === undefined) {
       const nw = { ...w, id: ids.has(w.id) ? newId() : w.id, order: next.nextOrder++ };
@@ -113,6 +138,7 @@ export function mergeState(current, incoming, mode = 'merge') {
       updated++;
     }
   }
+
   const hids = new Set(next.history.map(h => h.id));
   for (const h of incoming.history) {
     if (!hids.has(h.id)) {
@@ -121,5 +147,24 @@ export function mergeState(current, incoming, mode = 'merge') {
     }
   }
   next.history.sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+
+  // 墓碑：删除时间不早于单词更新时间就删掉；否则视为删除后又改过，保留单词并清除墓碑
+  next.words = next.words.filter(w => {
+    const at = next.tombstones[w.id];
+    if (!at) return true;
+    if ((w.updatedAt || 0) <= at) return false;
+    delete next.tombstones[w.id];
+    return true;
+  });
+
+  if ((incoming.settingsUpdatedAt || 0) > (current.settingsUpdatedAt || 0)) {
+    next.settings = { ...DEFAULT_SETTINGS, ...incoming.settings };
+  }
+  next.settingsUpdatedAt = Math.max(current.settingsUpdatedAt || 0, incoming.settingsUpdatedAt || 0);
+  next.nextOrder = Math.max(
+    next.nextOrder || 1,
+    incoming.nextOrder || 1,
+    ...next.words.map(w => (Number(w.order) || 0) + 1),
+  );
   return { state: next, added, updated };
 }

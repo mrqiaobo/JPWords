@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBulk, serialize, parseBackup, mergeState } from '../js/io.js';
-import { emptyState, addWord } from '../js/store.js';
+import { emptyState, addWord, deleteWord } from '../js/store.js';
 
 test('parseBulk handles commas, full-width commas, tabs and 2-column lines', () => {
   const { items, errors } = parseBulk([
@@ -73,4 +73,70 @@ test('merge adds new words, updates newer ones, keeps newer local ones, unions h
   assert.equal(state.words[0].id, local.words[0].id);
   assert.equal(state.nextOrder, 4);
   assert.deepEqual(state.history.map(h => h.id), ['s1', 's2']);
+});
+
+test('deleteWord writes a tombstone and export round-trips it', () => {
+  const s = emptyState();
+  const w = addWord(s, { kanji: '猫', meaning: '猫咪' }, 10);
+  deleteWord(s, w.id, 20);
+  assert.deepEqual(s.tombstones, { [w.id]: 20 });
+  assert.equal(s.words.length, 0);
+
+  const parsed = parseBackup(serialize(s, 30));
+  assert.deepEqual(parsed.tombstones, { [w.id]: 20 });
+  assert.equal(parsed.words.length, 0);
+  assert.equal(parsed.settingsUpdatedAt, 0);
+});
+
+test('merge applies a tombstone and does not resurrect the word', () => {
+  const base = emptyState();
+  const w = addWord(base, { kanji: '猫', meaning: '猫咪' }, 10);
+
+  const incoming = emptyState();
+  incoming.tombstones[w.id] = 20;
+
+  const { state } = mergeState(base, incoming);
+  assert.equal(state.words.length, 0);
+  assert.equal(state.tombstones[w.id], 20);
+});
+
+test('a word changed after the tombstone survives and clears it', () => {
+  const base = emptyState();
+  const w = addWord(base, { kanji: '猫', meaning: '猫咪' }, 30);
+
+  const incoming = emptyState();
+  incoming.tombstones[w.id] = 20;
+
+  const { state } = mergeState(base, incoming);
+  assert.equal(state.words.length, 1);
+  assert.equal(state.tombstones[w.id], undefined);
+});
+
+test('settings follow the newer settingsUpdatedAt', () => {
+  const base = emptyState();
+  base.settings.dailyCount = 20;
+  base.settingsUpdatedAt = 10;
+
+  const incoming = emptyState();
+  incoming.settings.dailyCount = 5;
+  incoming.settingsUpdatedAt = 20;
+
+  assert.equal(mergeState(base, incoming).state.settings.dailyCount, 5);
+  assert.equal(mergeState(incoming, base).state.settings.dailyCount, 5);
+});
+
+test('an old backup without tombstone fields still imports', () => {
+  const parsed = parseBackup('{"words":[{"kanji":"猫","meaning":"猫咪"}]}');
+  assert.deepEqual(parsed.tombstones, {});
+  assert.equal(parsed.settingsUpdatedAt, 0);
+  assert.equal(parsed.words.length, 1);
+});
+
+test('a tombstoned word inside the same incoming state is skipped', () => {
+  const incoming = emptyState();
+  const w = addWord(incoming, { kanji: '猫', meaning: '猫咪' }, 10);
+  incoming.tombstones[w.id] = 20;
+
+  const { state } = mergeState(emptyState(), incoming);
+  assert.equal(state.words.length, 0);
 });

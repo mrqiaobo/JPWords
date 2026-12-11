@@ -1,6 +1,7 @@
-import { load, save, emptyState, addWord, updateWord, deleteWord, findDuplicate } from './store.js';
+import { load, save, emptyState, addWord, updateWord, deleteWord, findDuplicate, touchSettings } from './store.js';
 import { dayKey, startSession, answerCurrent, currentWord, closeStaleSession, sessionStats, checkAnswerDetail, answerTargets } from './exam.js';
 import { parseBulk, serialize, parseBackup, mergeState } from './io.js';
+import { loadSyncConfig, saveSyncConfig, clearSyncConfig, isConnected, pairDevice, issuePairCode, syncOnce } from './sync.js';
 
 let state = load();
 let revealed = false; // 当前卡片是否已显示答案
@@ -18,6 +19,7 @@ function persist() {
   } catch (e) {
     toast('保存失败：' + e.message);
   }
+  scheduleSync();
 }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -31,6 +33,69 @@ function toast(msg) {
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+/* ---------- 同步 ---------- */
+
+let syncConfig = loadSyncConfig();
+let syncStatus = { state: 'idle', message: '' };
+let syncTimer = null;
+let syncing = false;
+
+const clock = ts => {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+function syncStatusText() {
+  if (!isConnected(syncConfig)) return '未连接服务器';
+  if (syncStatus.state === 'syncing') return '正在同步…';
+  if (syncStatus.state === 'error') return '同步失败：' + syncStatus.message;
+  if (syncConfig.lastSyncedAt) return `上次同步 ${clock(syncConfig.lastSyncedAt)}`;
+  return '已连接，尚未同步';
+}
+
+function updateSyncStatus() {
+  const el = document.getElementById('sync-status');
+  if (el) el.textContent = syncStatusText();
+}
+
+// 同步拉到远端数据后，刷新那些不会打断输入的列表
+function refreshAfterSync() {
+  const tab = currentTab();
+  if (tab === 'words') renderWordList();
+  else if (tab === 'history') renderHistory();
+  else if (tab === 'exam' && (!state.session || state.session.finishedAt)) render();
+}
+
+function scheduleSync(delay = 2500) {
+  if (!isConnected(syncConfig)) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow({ silent: true }), delay);
+}
+
+async function syncNow({ silent = false } = {}) {
+  if (!isConnected(syncConfig) || syncing) return;
+  syncing = true;
+  syncStatus = { state: 'syncing', message: '' };
+  updateSyncStatus();
+  try {
+    const result = await syncOnce(state, syncConfig);
+    state = result.state;
+    save(state);
+    syncConfig = { ...syncConfig, lastSyncedAt: Date.now() };
+    saveSyncConfig(syncConfig);
+    syncStatus = { state: 'ok', message: '' };
+    refreshAfterSync();
+    if (!silent && currentTab() === 'settings') renderSettings();
+    if (!silent) toast('同步完成');
+  } catch (e) {
+    syncStatus = { state: 'error', message: e.message };
+    if (!silent) toast('同步失败：' + e.message);
+  } finally {
+    syncing = false;
+    updateSyncStatus();
+  }
 }
 
 /* ---------- 路由 ---------- */
@@ -460,8 +525,28 @@ function renderSettings() {
         输入作答：中→日时分两个框填写「假名」和「汉字」，都填好才能核对；两项都正确才算答对（全/半角、平/片假名不区分）。单词本身没有汉字时，只核对假名。日→中仍为翻卡自评。</p>
     </section>
     <section class="card">
-      <h2>备份与同步</h2>
-      <p class="muted">Mac 和 iPhone 上的数据是分开保存的。在一台设备上「导出备份」，再到另一台设备上「合并导入」，就能同步单词和考试记录。也建议定期导出备份，以防数据丢失。</p>
+      <h2>同步</h2>
+      ${isConnected(syncConfig) ? `
+        <p class="muted">已连接 ${esc(syncConfig.url)}（${esc(syncConfig.label || '设备')}）。本机修改会自动上传；断网时继续用本地数据，联网后补传。</p>
+        <div class="btn-row">
+          <button class="btn primary" data-act="sync-now">立即同步</button>
+          <button class="btn" data-act="sync-code">生成配对码</button>
+          <button class="btn danger" data-act="sync-disconnect">断开</button>
+        </div>
+        <p class="muted" id="pair-code-display"></p>
+        <p class="muted" id="sync-status">${esc(syncStatusText())}</p>
+      ` : `
+        <p class="muted">把单词和考试记录放到自己的服务器，iPhone 和 Mac 共用一份。第一台设备在服务器上运行 <code>node server/index.mjs --pair-code</code> 取配对码；已连接的设备可以生成新码给另一台。</p>
+        <label class="row">服务器地址 <input id="sync-url" placeholder="https://jpwords.example.com" value="${esc(syncConfig?.url || '')}" autocapitalize="off" spellcheck="false"></label>
+        <label class="row">这台设备 <input id="sync-label" placeholder="iPhone 或 Mac" value="${esc(syncConfig?.label || '')}"></label>
+        <label class="row">配对码 <input id="sync-code-input" inputmode="numeric" maxlength="6" placeholder="6 位数字"></label>
+        <button class="btn primary" data-act="sync-connect">配对并同步</button>
+        <p class="muted" id="sync-status">${esc(syncStatusText())}</p>
+      `}
+    </section>
+    <section class="card">
+      <h2>备份与导入</h2>
+      <p class="muted">手动备份仍然保留，可在换机、迁移或服务器故障时使用。也建议定期导出，以防数据丢失。</p>
       <div class="btn-row">
         <button class="btn primary" data-act="export">导出备份</button>
         <button class="btn" data-act="import-merge">合并导入</button>
@@ -478,11 +563,13 @@ function renderSettings() {
     const n = Math.min(999, Math.max(1, parseInt(count.value, 10) || 1));
     count.value = n;
     state.settings.dailyCount = n;
+    touchSettings(state);
     persist();
     toast(`每次考试 ${n} 题`);
   });
   document.getElementById('set-kana').addEventListener('change', e => {
     state.settings.showKana = e.target.checked;
+    touchSettings(state);
     persist();
   });
 }
@@ -563,8 +650,47 @@ const actions = {
   edit: el => openEdit(el.dataset.id),
   set(el) {
     state.settings[el.dataset.k] = el.dataset.v;
+    touchSettings(state);
     persist();
     render();
+  },
+  async 'sync-now'() {
+    await syncNow();
+  },
+  async 'sync-connect'() {
+    const url = document.getElementById('sync-url').value.trim();
+    const label = document.getElementById('sync-label').value.trim() || '这台设备';
+    const code = document.getElementById('sync-code-input').value.trim();
+    if (!url || !code) {
+      toast('请填写服务器地址和配对码');
+      return;
+    }
+    try {
+      syncConfig = await pairDevice({ url, code, label });
+      saveSyncConfig(syncConfig);
+      renderSettings();
+      await syncNow();
+      toast('已连接同步');
+    } catch (e) {
+      toast(e.message);
+    }
+  },
+  async 'sync-code'() {
+    try {
+      const data = await issuePairCode(syncConfig);
+      const el = document.getElementById('pair-code-display');
+      if (el) el.textContent = `配对码：${data.code}（10 分钟内有效，在另一台设备输入）`;
+      toast('已生成配对码');
+    } catch (e) {
+      toast(e.message);
+    }
+  },
+  'sync-disconnect'() {
+    if (!confirm('断开同步？本机数据会保留，之后可以重新配对。')) return;
+    clearSyncConfig();
+    syncConfig = null;
+    renderSettings();
+    toast('已断开同步');
   },
   export: exportBackup,
   'import-merge'() {
@@ -578,7 +704,12 @@ const actions = {
   'clear-all'() {
     if (!confirm(`确定要清空全部 ${state.words.length} 个单词和所有考试记录吗？`)) return;
     if (!confirm('此操作无法撤销。建议先导出备份。仍然清空吗？')) return;
-    state = { ...emptyState(), settings: state.settings };
+    if (isConnected(syncConfig)) {
+      if (!confirm('同步已连接：清空会断开同步，服务器上的数据不会被删除。继续？')) return;
+      clearSyncConfig();
+      syncConfig = null;
+    }
+    state = { ...emptyState(), settings: state.settings, settingsUpdatedAt: state.settingsUpdatedAt };
     persist();
     render();
     toast('已清空');
@@ -593,5 +724,10 @@ view.addEventListener('click', e => {
 /* ---------- 启动 ---------- */
 
 render();
+if (isConnected(syncConfig)) syncNow({ silent: true });
+window.addEventListener('online', () => syncNow({ silent: true }));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncNow({ silent: true });
+});
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
